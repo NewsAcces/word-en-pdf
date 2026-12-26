@@ -1,0 +1,73 @@
+name: Applications
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: cp target/release/word-en-pdf.exe Word-en-PDF-Windows.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: Word-en-PDF-Windows.exe
+          if-no-files-found: error
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: UNIVERSEL=1 bash creer_app_mac.sh
+      - name: L'app s'ouvre et reste ouverte
+        run: |
+          "dist/Word en PDF.app/Contents/MacOS/word-en-pdf" &
+          pid=$!
+          sleep 8
+          screencapture -x ecran.png || true
+          kill -0 $pid
+          kill $pid
+      - run: ditto -c -k --keepParent "dist/Word en PDF.app" Word-en-PDF-Mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: Word-en-PDF-Mac.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecran-mac
+          path: ecran.png
+          if-no-files-found: ignore
+
+  publier:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{windows,mac}"
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # La version existe déjà si l'étiquette a été créée depuis le site de GitHub.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" \
+            --title "Word en PDF ${GITHUB_REF_NAME#v}" \
+            --notes "Windows : Word-en-PDF-Windows.exe. Mac (Intel et Apple Silicon) : Word-en-PDF-Mac.zip."
+          gh release upload "$GITHUB_REF_NAME" Word-en-PDF-Windows.exe Word-en-PDF-Mac.zip --clobber
